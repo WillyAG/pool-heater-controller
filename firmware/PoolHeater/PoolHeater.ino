@@ -1,5 +1,5 @@
 /*
-  Pool Heater Probe Override  -  firmware v1.7.1
+  Pool Heater Probe Override  -  firmware v1.8
   Board: Waveshare ESP32-S3-Zero   (Arduino IDE: "ESP32S3 Dev Module", USB CDC On Boot: Enabled,
          Flash 4MB, PSRAM: QSPI PSRAM, Partition: Default 4MB with spiffs)
 
@@ -53,7 +53,7 @@ const float PROBE_R25    = 4444.0;   // ohms at 25 C / 77 F
 const float PROBE_BETA   = 3696.0;
 // =========================================================
 
-const char* FW_VERSION = "1.7.1";
+const char* FW_VERSION = "1.8";
 
 // Pins
 const int PIN_PROBE = 1;    // GP1  (ADC1)
@@ -65,7 +65,7 @@ WebServer server(80);
 Preferences prefs;
 
 // ---------- settings (saved in flash) ----------
-enum Mode { MODE_AUTO = 0, MODE_OFF = 1, MODE_ON = 2 };
+enum Mode { MODE_AUTO = 0, MODE_OFF = 1, MODE_ON = 2, MODE_TO_TEMP = 3 };
 struct Settings {
   float setpointF  = 82.0;
   float diffF      = 0.5;     // Neg Differential: heat restarts at setpoint - diffF
@@ -106,6 +106,7 @@ unsigned long atOrBelowSince = 0;  // start of the current unbroken run of readi
 bool wifiSaved = false;          // true = Wi-Fi details saved from the web page (else the code's lines)
 int  wifiAttempt = 0;
 const unsigned long FORCE_ON_LIMIT_MS = 2UL * 60 * 60 * 1000;   // Force on reverts to Auto after 2 hours
+const unsigned long TO_TEMP_LIMIT_MS  = 24UL * 60 * 60 * 1000;  // Force on to temp gives up after 24 hours
 
 // ---------- log + history ----------
 const int LOGN = 40;
@@ -340,6 +341,27 @@ void controlStep() {
     reason = "Back to Auto after the 2-hour Force on limit";
   }
   else if (S.mode == MODE_ON)  { want = true;  reason = "Forced ON from web page (back to Auto in " + mmss(FORCE_ON_LIMIT_MS - (millis() - forceOnSince)) + ")"; }
+  else if (S.mode == MODE_TO_TEMP) {
+    // Heat now, ignoring the schedule and the restart level; stop by the normal rule
+    // (every reading >= setpoint for the confirm time), then go back to Auto.
+    unsigned long conf = (unsigned long)S.confirmMin * 60000UL, now = millis();
+    if (now - forceOnSince >= TO_TEMP_LIMIT_MS) {
+      want = false; immediate = true; S.mode = MODE_AUTO; saveSettings();
+      logEvent("Force on to temp: 24-hour limit reached without reaching setpoint - back to AUTO");
+      reason = "Back to Auto: Force on to temp ran 24 hours without reaching the setpoint";
+    } else if (atOrAboveSince && now - atOrAboveSince >= conf) {
+      want = false; immediate = true; S.mode = MODE_AUTO; saveSettings();
+      logEvent("Force on to temp: setpoint " + String(S.setpointF, 1) + " F reached - back to AUTO");
+      reason = "Setpoint reached - back to Auto";
+    } else {
+      want = true; immediate = true;   // start right away (the heater's own 3-4 min compressor delay still applies)
+      if (atOrAboveSince)
+        reason = "Force on to temp: all readings >= " + String(S.setpointF, 1) + " F for " + mmss(now - atOrAboveSince) +
+                 " of " + mmss(conf) + " - then back to Auto";
+      else
+        reason = "Force on to temp: heating to " + String(S.setpointF, 1) + " F (water " + String(tempF, 1) + " F), then back to Auto";
+    }
+  }
   else {
     String sw;
     bool allowed = scheduleAllows(sw);
@@ -628,10 +650,19 @@ void handleSettings() {
 
 void handleMode() {
   int m = server.arg("mode").toInt();
-  if (m < 0 || m > 2) return bad("bad mode");
-  S.mode = m; if (m == MODE_ON) forceOnSince = millis(); saveSettings();
-  logEvent(String("Mode set to ") + (m == MODE_AUTO ? "AUTO" : m == MODE_OFF ? "FORCED OFF" : "FORCED ON"));
-  ok("Mode changed");
+  if (m < 0 || m > 3) return bad("bad mode");
+  if (m == MODE_TO_TEMP) {
+    if (probeFault.length()) return bad("Can't heat to temperature: probe fault");
+    if (roundf(tempF * 10.0f) / 10.0f >= S.setpointF)
+      return bad("Water is already at or above the setpoint (" + String(S.setpointF, 1) + " F) - staying in " +
+                 (S.mode == MODE_AUTO ? "Auto" : S.mode == MODE_OFF ? "Force off" : "Force on"));
+  }
+  S.mode = m; if (m == MODE_ON || m == MODE_TO_TEMP) forceOnSince = millis(); saveSettings();
+  String name = m == MODE_AUTO ? String("AUTO") : m == MODE_OFF ? String("FORCED OFF") : m == MODE_ON ? String("FORCED ON")
+              : String("FORCE ON TO TEMP (" + String(S.setpointF, 1) + " F)");
+  logEvent("Mode set to " + name);
+  if (m == MODE_TO_TEMP) ok("Heating to " + String(S.setpointF, 1) + " F, then back to Auto");
+  else ok("Mode changed");
 }
 
 void handleCalAdd() {
@@ -700,7 +731,7 @@ svg{width:100%;height:150px;display:block}#msg{min-height:1.2em;color:var(--acc)
 <div><div class="big" id="temp">--</div><div class="mut">pool water, &deg;F</div></div>
 <div style="text-align:right"><span class="chip idle" id="state">...</span><div class="mut" id="relay"></div></div></div>
 <div id="reason" class="mut"></div>
-<div class="row"><button data-m="0">Auto</button><button data-m="1">Force off</button><button data-m="2">Force on</button></div>
+<div class="row"><button data-m="0">Auto</button><button data-m="1">Force off</button><button data-m="2">Force on</button><button data-m="3">Force on to temp</button></div>
 <div id="msg"></div></div>
 
 <div class="card"><h2>Temperature history</h2>
@@ -968,7 +999,7 @@ void setup() {
   logEvent(String("Pool heater controller v") + FW_VERSION + " starting (reset: " + (r >= 0 && r <= 10 ? rr[r] : "other") + "), curve: " + M.desc);
   if (codeChanged) logEvent("Wi-Fi lines in the code are new - using them");
   histInit();
-  if (S.mode == MODE_ON) { S.mode = MODE_AUTO; saveSettings(); logEvent("Was in Force on before restart - back to AUTO"); }
+  if (S.mode == MODE_ON || S.mode == MODE_TO_TEMP) { S.mode = MODE_AUTO; saveSettings(); logEvent("Was in Force on before restart - back to AUTO"); }
   for (int i = 0; i < 6; i++) { readProbe(); delay(20); }
 
   WiFi.mode(WIFI_STA);
