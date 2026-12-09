@@ -93,7 +93,7 @@ a { color: var(--accent); }
 <header>
   <h1>Pool Heater Probe Override</h1>
   <p>The heater's own probe now sits on the pool wall and is read by an ESP32-S3-Zero. The ESP32 decides when to heat and hands the heater controller one of two fake probe readings to turn it on or off. This page records the circuit, layout, wiring, calibration, installation and firmware as built.</p>
-  <div class="meta"><span class="chip">Rev E: as built</span><span class="chip">Installed Nov 12</span><span class="chip">Firmware v1.7.1</span><span class="chip">Perfboard 18 × 24 holes</span></div>
+  <div class="meta"><span class="chip">Rev E: as built</span><span class="chip">Installed Nov 12</span><span class="chip">Firmware v1.8</span><span class="chip">Perfboard 18 × 24 holes</span></div>
 </header>
 
 <section>
@@ -1309,7 +1309,15 @@ a { color: var(--accent); }
 </section>
 
 <section>
-  <h2><span class="no">10</span>Firmware v1.7.1</h2>
+  <h2><span class="no">10</span>Firmware v1.8</h2>
+  <div class="callout">
+    <h3>Updating the firmware: three steps</h3>
+    <ol>
+      <li><b>Save</b> the new <code>PoolHeater.ino</code> into <code>D:\Projects\pool-heater-controller\firmware\PoolHeater\</code>, replacing the old one.</li>
+      <li><b>Arduino IDE:</b> open that <code>PoolHeater.ino</code> and click <b>Upload</b> (port: poolheater). If asked for a password, it's <code>OTA_UPDATE_PASSWORD</code> in <code>secrets.h</code>. Check the event log shows the new version starting.</li>
+      <li><b>GitHub Desktop:</b> type a one-line Summary at the bottom left, click <b>Commit to main</b>, then <b>Push origin</b>. <code>secrets.h</code> never appears in the list.</li>
+    </ol>
+  </div>
   <p>Web page at <code>http://poolheater.local</code> (or the IP address on its Wi-Fi line), from a phone, tablet, PC or the Pi's desktop icon.</p>
   <div class="panel tablewrap"><table>
     <thead><tr><th>Setting</th><th>Meaning</th></tr></thead>
@@ -1326,9 +1334,10 @@ a { color: var(--accent); }
     <li><b>History graph:</b> the mouse wheel zooms (1 hour up to everything stored), dragging or the slider moves through time, and buttons jump to Day, Week, Month, 3 months, Year or All. Hover for details.</li>
     <li><b>Chip speed:</b> 80 MHz (since v1.6), the slowest speed that keeps Wi-Fi, for less power and heat.</li>
     <li><b>Force on</b> goes back to Auto after 2 hours and after any restart. <b>Force off</b> is remembered.</li>
+    <li><b>Force on to temp</b> starts the heater right away (ignoring the schedule and the restart level), stops it by the normal rule once every reading has been at or above the setpoint for the confirm time, then switches back to Auto. It isn't offered when the water is already at the setpoint, and gives up after 24 hours or a restart.</li>
     <li><b>Safety:</b> a probe fault or water above 104 °F holds the heater off. A watchdog restarts the chip within 10 s if the program freezes, and it starts with the heater off.</li>
     <li><b>Calibration and Wi-Fi changes</b> are behind buttons with "Are you sure?" steps. New Wi-Fi lines in the code always take effect after an upload, and the board falls back to them if saved details stop working.</li>
-    <li><b>Updates:</b> from the PC over Wi-Fi with the Arduino IDE (Tools → Port → poolheater). Board: ESP32S3 Dev Module, USB CDC On Boot enabled, Partition <b>Default 4MB with spiffs</b> (holds the history), Erase All Flash <b>disabled</b> (enabling it wipes settings and history). Wi-Fi and update passwords live in <code>secrets.h</code> next to <code>PoolHeater.ino</code> (copied from <code>secrets.example.h</code>), so a new version only replaces <code>PoolHeater.ino</code>. Keep only one .ino file in the sketch folder: the IDE combines every .ino file in that folder, so old copies cause "redefinition" errors. Older versions are kept in the GitHub history instead.</li>
+    <li><b>Board settings</b> (picked once per sketch folder; the IDE remembers them): ESP32S3 Dev Module (the S3 matters), USB CDC On Boot enabled, Partition <b>Default 4MB with spiffs</b> (holds the history), Erase All Flash <b>disabled</b> (enabling it wipes settings and history). Wi-Fi and update passwords live in <code>secrets.h</code> next to <code>PoolHeater.ino</code>. Keep only one .ino file in the sketch folder; older versions live in the GitHub history.</li>
     <li><b>Spare chip:</b> keep the second ESP32-S3-Zero loaded with the same version. To swap: plug it in, enter the settings and redo Match reading.</li>
   </ul>
   <div class="panel tablewrap"><table>
@@ -1345,6 +1354,7 @@ a { color: var(--accent); }
   <div class="panel tablewrap"><table>
     <thead><tr><th>Version</th><th>Changes</th></tr></thead>
     <tbody>
+      <tr><td>v1.8</td><td>"Force on to temp" button: heat now until the setpoint is reached, then back to Auto.</td></tr>
       <tr><td>v1.7.1</td><td>Passwords moved to secrets.h, kept out of GitHub.</td></tr>
       <tr><td>v1.7</td><td>About 14 months of 5-minute history in flash; zoomable, scrollable history graph.</td></tr>
       <tr><td>v1.6</td><td>Chip runs at 80 MHz. <span class="muted">(Done: was the to-do item.)</span></td></tr>

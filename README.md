@@ -36,17 +36,26 @@ Features: web page at `http://poolheater.local` (setpoint, Neg Differential, con
 
 Control rules: the heater stops after every reading has been at or above the setpoint for the confirm time, and restarts after every reading has been at or below setpoint minus Neg Differential for the confirm time.
 
-### First-time setup
+### Updating the firmware (every change)
 
-1. Arduino IDE with the **esp32 by Espressif Systems** board package.
-2. In `firmware/PoolHeater/`, copy `secrets.example.h` to `secrets.h` and fill in your Wi-Fi name, password and update password. `secrets.h` is in `.gitignore` and never uploaded.
-3. Tools settings:
-   - Board: **ESP32S3 Dev Module** (not S2, not "Octal")
+The project lives in one folder, `D:\Projects\pool-heater-controller`, linked to GitHub through GitHub Desktop.
+
+1. **Save** the new `PoolHeater.ino` into `D:\Projects\pool-heater-controller\firmware\PoolHeater\`, replacing the old one.
+2. **Arduino IDE:** open that `PoolHeater.ino` and click **Upload** (port: **poolheater** over Wi-Fi). If it asks for a password, it's `OTA_UPDATE_PASSWORD` in `secrets.h`. Check the web page's event log shows the new version starting.
+3. **GitHub Desktop:** type a one-line **Summary** at the bottom left, click **Commit to main**, then **Push origin**. (`secrets.h` never appears in the list; if it ever does, untick it.)
+
+### First-time setup (new PC)
+
+1. **GitHub Desktop:** File → Clone repository → `pool-heater-controller`, local path `D:\Projects\pool-heater-controller`.
+2. Arduino IDE with the **esp32 by Espressif Systems** board package.
+3. In `firmware/PoolHeater/`, copy `secrets.example.h` to `secrets.h` and fill in your Wi-Fi name, password and update password. `secrets.h` is in `.gitignore` and never uploaded.
+4. Open `firmware/PoolHeater/PoolHeater.ino` in the Arduino IDE and pick the Tools settings once (the IDE remembers them):
+   - Board: **ESP32S3 Dev Module** (the S3 matters: not ESP32, not S2, not "Octal")
    - USB CDC On Boot: **Enabled**
    - Flash Size: 4MB, PSRAM: QSPI PSRAM
    - Partition Scheme: **Default 4MB with spiffs** (holds the temperature history)
    - Erase All Flash Before Sketch Upload: **Disabled** (enabling it wipes settings and history)
-4. Upload by USB the first time. After that, use Tools → Port → **poolheater** to upload over Wi-Fi.
+5. Upload by USB the first time on a new board. After that, use Tools → Port → **poolheater** to upload over Wi-Fi.
 
 Keep only one `.ino` file in the sketch folder: the Arduino IDE combines every `.ino` file in a folder, so stray copies cause "redefinition" errors.
 
