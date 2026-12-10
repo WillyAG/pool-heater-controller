@@ -2,7 +2,9 @@
 
 An ESP32-S3 add-on that takes over thermostat control of a heat pump pool heater (Blue Torrent SHAS-32H-UC).
 
-The heater's own water probe used to sit in a dry pocket in the heat exchanger, so the outdoor temperature affected when the heater turned on and off as much as the pool water did. In this project the probe is moved to the outside of the pool's steel wall, behind the insulation, and read by an ESP32-S3-Zero. The ESP32 decides when to heat and gives the heater controller one of two fixed resistances in place of the probe:
+This project is necessary because this particular heater is defective. Outside temperature influenced the thermostat so that the resultant pool temperature would be too hot on cold days and too cool on warm days. Although this program has useful extra features, it really isn't needed for a correctly working unit.
+
+In this project the probe is moved to the outside of the pool's steel wall, behind the insulation, and read by an ESP32-S3-Zero. The ESP32 decides when to heat and gives the heater controller one of two fixed resistances in place of the probe:
 
 | ESP32 wants | Relay on | Heater controller sees | Heater display |
 |---|---|---|---|
