@@ -1,5 +1,5 @@
 /*
-  Pool Heater Probe Override  -  firmware v1.8
+  Pool Heater Probe Override  -  firmware v1.9
   Board: Waveshare ESP32-S3-Zero   (Arduino IDE: "ESP32S3 Dev Module", USB CDC On Boot: Enabled,
          Flash 4MB, PSRAM: QSPI PSRAM, Partition: Default 4MB with spiffs)
 
@@ -53,7 +53,7 @@ const float PROBE_R25    = 4444.0;   // ohms at 25 C / 77 F
 const float PROBE_BETA   = 3696.0;
 // =========================================================
 
-const char* FW_VERSION = "1.8";
+const char* FW_VERSION = "1.9";
 
 // Pins
 const int PIN_PROBE = 1;    // GP1  (ADC1)
@@ -68,6 +68,7 @@ Preferences prefs;
 enum Mode { MODE_AUTO = 0, MODE_OFF = 1, MODE_ON = 2, MODE_TO_TEMP = 3 };
 struct Settings {
   float setpointF  = 82.0;
+  float maxF       = 88.0;    // Max temperature: hard ceiling, nothing can heat above this
   float diffF      = 0.5;     // Neg Differential: heat restarts at setpoint - diffF
   int   confirmMin = 2;       // Confirm time: readings must hold this long before switching
   int   minOffMin  = 5;
@@ -102,6 +103,7 @@ String reason = "starting";
 bool   apMode = false, otaStarted = false;
 unsigned long staConnectedAt = 0, bootMs = 0, lastConnectedMs = 0, weakSince = 0, forceOnSince = 0;
 unsigned long atOrAboveSince = 0;  // start of the current unbroken run of readings >= setpoint (0 = none)
+bool maxTripped = false;           // latched by Max temperature; clears 1 F below it
 unsigned long atOrBelowSince = 0;  // start of the current unbroken run of readings <= setpoint - differential
 bool wifiSaved = false;          // true = Wi-Fi details saved from the web page (else the code's lines)
 int  wifiAttempt = 0;
@@ -133,6 +135,8 @@ void logEvent(const String& msg) {
 void loadSettings() {
   prefs.begin("pool", true);
   S.setpointF  = prefs.getFloat("sp", S.setpointF);
+  S.maxF       = prefs.getFloat("mx", S.maxF);
+  if (!(S.maxF >= 60 && S.maxF <= 104)) S.maxF = 88.0;   // never trust a bad stored value
   S.diffF      = prefs.getFloat("hy", S.diffF);
   S.confirmMin = prefs.getInt("cfm", S.confirmMin);
   S.minOffMin  = prefs.getInt("moff", S.minOffMin);
@@ -155,7 +159,7 @@ void loadSettings() {
 
 void saveSettings() {
   prefs.begin("pool", false);
-  prefs.putFloat("sp", S.setpointF);  prefs.putFloat("hy", S.diffF);
+  prefs.putFloat("sp", S.setpointF);  prefs.putFloat("hy", S.diffF);  prefs.putFloat("mx", S.maxF);
   prefs.putInt("cfm", S.confirmMin);  prefs.putInt("moff", S.minOffMin);
   prefs.putBool("son", S.schedOn);    prefs.putInt("ss", S.schedStart); prefs.putInt("se", S.schedEnd);
   prefs.putInt("mode", S.mode);       prefs.putFloat("off", S.offsetF);
@@ -328,6 +332,27 @@ String mmss(unsigned long ms) {
   unsigned long s = ms / 1000; char b[12]; snprintf(b, sizeof b, "%lu:%02lu", s / 60, s % 60); return b;
 }
 
+// Max temperature: checked before every mode (Auto, Force on, Force on to temp, schedule).
+// Trips on any single reading at or above the limit; heating is allowed again only after the
+// water has dropped 1 F below it. A Force mode that hits the limit is ended and goes back to Auto.
+bool maxCheck() {
+  float t = roundf(tempF * 10.0f) / 10.0f;
+  if (!maxTripped && t >= S.maxF) {
+    maxTripped = true;
+    String was = "";
+    if (S.mode == MODE_ON || S.mode == MODE_TO_TEMP) {
+      was = S.mode == MODE_ON ? " during Force on" : " during Force on to temp";
+      S.mode = MODE_AUTO; saveSettings();
+    }
+    logEvent("MAX TEMPERATURE " + String(S.maxF, 1) + " F reached" + was + " (water " + String(t, 1) + " F) - heater off" +
+             (was.length() ? String(", back to AUTO") : String("")));
+  } else if (maxTripped && t <= S.maxF - 1.0f) {
+    maxTripped = false;
+    logEvent("Water " + String(t, 1) + " F is back below the max temperature - heating allowed again");
+  }
+  return maxTripped;
+}
+
 void controlStep() {
   String note;
   bool want = heatOn;
@@ -335,6 +360,11 @@ void controlStep() {
 
   if (probeFault.length()) { want = false; immediate = true; reason = "Probe fault: " + probeFault + " - heater held off"; }
   else if (tempF >= 104.0) { want = false; immediate = true; reason = "Safety: water above 104 F - heater held off"; }
+  else if (maxCheck()) {
+    want = false; immediate = true;
+    reason = "Max temperature: water " + String(tempF, 1) + " F reached the " + String(S.maxF, 1) +
+             " F limit - heater held off until it drops below " + String(S.maxF - 1.0f, 1) + " F";
+  }
   else if (S.mode == MODE_OFF) { want = false; immediate = true; reason = "Forced OFF from web page"; }
   else if (S.mode == MODE_ON && millis() - forceOnSince >= FORCE_ON_LIMIT_MS) {
     S.mode = MODE_AUTO; saveSettings(); logEvent("Force on time limit (2 h) reached - back to AUTO");
@@ -542,6 +572,7 @@ void handleStatus() {
   j += "\"relay\":\"" + String(heatOn ? "COLD (K2)" : "HOT (K1)") + "\",";
   j += "\"reason\":\"" + jsonEsc(reason) + "\",";
   j += "\"mode\":" + String(S.mode) + ",\"sp\":" + String(S.setpointF, 1) + ",\"df\":" + String(S.diffF, 1) + ",";
+  j += "\"mx\":" + String(S.maxF, 1) + ",\"mxt\":" + String(maxTripped ? "true" : "false") + ",";
   j += "\"cf\":" + String(S.confirmMin) + ",\"moff\":" + String(S.minOffMin) + ",";
   j += "\"son\":" + String(S.schedOn ? "true" : "false") + ",\"ss\":\"" + hhmm(S.schedStart) + "\",\"se\":\"" + hhmm(S.schedEnd) + "\",";
   j += "\"off\":" + String(S.offsetF, 2) + ",\"model\":\"" + jsonEsc(M.desc) + "\",\"cal\":[";
@@ -630,19 +661,22 @@ void ok(const String& msg) { server.send(200, "application/json", "{\"ok\":true,
 void bad(const String& msg) { server.send(400, "application/json", "{\"ok\":false,\"msg\":\"" + jsonEsc(msg) + "\"}"); }
 
 void handleSettings() {
-  float sp = server.arg("sp").toFloat(), df = server.arg("df").toFloat();
+  float sp = server.arg("sp").toFloat(), df = server.arg("df").toFloat(), mx = server.arg("mx").toFloat();
   int cf = server.arg("cf").toInt(), moff = server.arg("moff").toInt();
   if (sp < 50 || sp > 104) return bad("Setpoint must be 50-104 F");
+  if (mx < 60 || mx > 104) return bad("Max temperature must be 60-104 F");
+  if (sp > mx - 1.0f)      return bad("Setpoint must be at least 1 F below the Max temperature (" + String(mx, 1) + " F)");
   if (df < 0.1 || df > 5)  return bad("Neg Differential must be 0.1-5 F");
   if (cf < 0 || cf > 30)   return bad("Confirm time must be 0-30 minutes");
   if (moff < 0 || moff > 60) return bad("Min. off time must be 0-60 minutes");
-  S.setpointF = sp; S.diffF = df; S.confirmMin = cf; S.minOffMin = moff;
+  S.setpointF = sp; S.diffF = df; S.confirmMin = cf; S.minOffMin = moff; S.maxF = mx;
+  maxTripped = false;   // re-checked against the new limit on the next reading
   resetRuns();
   S.schedOn = server.arg("son") == "1";
   S.schedStart = parseHHMM(server.arg("ss"), S.schedStart);
   S.schedEnd   = parseHHMM(server.arg("se"), S.schedEnd);
   saveSettings();
-  logEvent("Settings saved: setpoint " + String(sp, 1) + " F, neg differential " + String(df, 1) + " F, confirm " +
+  logEvent("Settings saved: setpoint " + String(sp, 1) + " F, max " + String(mx, 1) + " F, neg differential " + String(df, 1) + " F, confirm " +
            String(cf) + " min, min off " + String(moff) + " min, schedule " +
            (S.schedOn ? hhmm(S.schedStart) + "-" + hhmm(S.schedEnd) : String("off")));
   ok("Saved");
@@ -653,6 +687,7 @@ void handleMode() {
   if (m < 0 || m > 3) return bad("bad mode");
   if (m == MODE_TO_TEMP) {
     if (probeFault.length()) return bad("Can't heat to temperature: probe fault");
+    if (maxTripped) return bad("Water is at the Max temperature limit - heating isn't allowed until it cools 1 F");
     if (roundf(tempF * 10.0f) / 10.0f >= S.setpointF)
       return bad("Water is already at or above the setpoint (" + String(S.setpointF, 1) + " F) - staying in " +
                  (S.mode == MODE_AUTO ? "Auto" : S.mode == MODE_OFF ? "Force off" : "Force on"));
@@ -744,6 +779,7 @@ svg{width:100%;height:150px;display:block}#msg{min-height:1.2em;color:var(--acc)
 
 <div class="card"><h2>Settings</h2><div class="grid">
 <label>Setpoint &deg;F<input id="sp" type="number" step="0.1" min="50" max="104"></label>
+<label>Max temperature &deg;F<input id="mx" type="number" step="0.5" min="60" max="104"></label>
 <label>Neg Differential &deg;F<input id="df" type="number" step="0.1" min="0.1" max="5"></label>
 <label>Confirm time (min)<input id="cf" type="number" min="0" max="30"></label>
 <label>Min. off time (min)<input id="moff" type="number" min="0" max="60"></label></div>
@@ -776,13 +812,13 @@ svg{width:100%;height:150px;display:block}#msg{min-height:1.2em;color:var(--acc)
 const $=id=>document.getElementById(id);let filled=false,last=null;
 async function post(url,data){const r=await fetch(url,{method:'POST',body:new URLSearchParams(data)});
  let j={};try{j=await r.json()}catch(e){} $('msg').textContent=j.msg||(r.ok?'Done':'Error');$('msg').style.color=r.ok?'':'var(--bad)';refresh();}
-function fill(s){$('sp').value=s.sp;$('df').value=s.df;$('cf').value=s.cf;$('moff').value=s.moff;$('son').checked=s.son;$('ss').value=s.ss;$('se').value=s.se;$('ssid').value=s.ssid;filled=true;}
+function fill(s){$('sp').value=s.sp;$('mx').value=s.mx;$('df').value=s.df;$('cf').value=s.cf;$('moff').value=s.moff;$('son').checked=s.son;$('ss').value=s.ss;$('se').value=s.se;$('ssid').value=s.ssid;filled=true;}
 async function refresh(){try{const s=await (await fetch('/api/status')).json();
  if(!filled){fill(s);drawH();}
  $('temp').textContent=s.t==null?'--':s.t.toFixed(1);
  const st=$('state');if(s.fault){st.textContent='Probe fault';st.className='chip fault'}else if(s.heat){st.textContent='Heating';st.className='chip on'}else{st.textContent='Idle';st.className='chip idle'}
  $('relay').textContent='Heater sees: '+s.relay;last=s;
- $('rules').textContent=`Heater stops after ${s.cf} min with every reading at or above ${s.sp.toFixed(1)} \u00b0F. It restarts after ${s.cf} min with every reading at or below ${(s.sp-s.df).toFixed(1)} \u00b0F.`;$('reason').textContent=s.reason;
+ $('rules').textContent=`Heater stops after ${s.cf} min with every reading at or above ${s.sp.toFixed(1)} \u00b0F. It restarts after ${s.cf} min with every reading at or below ${(s.sp-s.df).toFixed(1)} \u00b0F. Nothing heats the pool to ${s.mx.toFixed(1)} \u00b0F or above, in any mode.`;$('reason').textContent=s.reason;
  document.querySelectorAll('[data-m]').forEach(b=>b.classList.toggle('sel',+b.dataset.m===s.mode));
  $('clock').textContent=s.tv?s.time:'time not set yet';
  $('ohms').textContent=s.ohms==null?'--':s.ohms;$('mv').textContent=s.mv==null?'--':s.mv;$('model').textContent=s.model;
@@ -837,7 +873,7 @@ function drawH(){const dpr=window.devicePixelRatio||1,W=HC.clientWidth||600,H=28
  const ys=niceStep((hi-lo)/5);c.strokeStyle='#22323a';c.lineWidth=1;c.fillStyle='#93a6ad';c.textAlign='right';
  for(let v=Math.ceil(lo/ys)*ys;v<=hi;v+=ys){const y=Math.round(Y(v))+.5;c.beginPath();c.moveTo(x0,y);c.lineTo(x1,y);c.stroke();c.fillText(v.toFixed(ys<1?1:0)+'°',x0-5,y+4)}
  timeAxis(c,X,t0,x0,x1,y0,y1);
- if(last)[[last.sp,'#f0954f'],[last.sp-last.df,'#93a6ad']].forEach(([v,col])=>{if(v>lo&&v<hi){const y=Math.round(Y(v))+.5;c.strokeStyle=col;c.setLineDash([6,5]);c.beginPath();c.moveTo(x0,y);c.lineTo(x1,y);c.stroke();c.setLineDash([])}});
+ if(last)[[last.mx,'#ef6b6b'],[last.sp,'#f0954f'],[last.sp-last.df,'#93a6ad']].forEach(([v,col])=>{if(v>lo&&v<hi){const y=Math.round(Y(v))+.5;c.strokeStyle=col;c.setLineDash([6,5]);c.beginPath();c.moveTo(x0,y);c.lineTo(x1,y);c.stroke();c.setLineDash([])}});
  const gap=HD.w*2.5,segs=[];let cur=[];P.forEach((p,i)=>{if(i&&p[0]-P[i-1][0]>gap){segs.push(cur);cur=[]}cur.push(p)});segs.push(cur);
  const mid=p=>X(p[0]+HD.w/2);c.save();c.beginPath();c.rect(x0,y0,x1-x0,y1-y0);c.clip();
  segs.forEach(sg=>{if(sg.length===1){const p=sg[0];c.fillStyle='#4cc3b9';c.beginPath();c.arc(mid(p),Y(p[1]),2.5,0,7);c.fill();return}
@@ -859,7 +895,7 @@ HS.oninput=()=>{const room=HI.last+HI.step-HI.first-V.span;V.end=HI.first+V.span
 document.querySelectorAll('.hb').forEach(b=>b.onclick=()=>{const sp=+b.dataset.s;V.span=sp||hTotal()+HI.step;V.end=HI.last+HI.step;clampV();hSched()});
 window.addEventListener('resize',()=>hSched());
 document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>post('/api/mode',{mode:b.dataset.m}));
-$('save').onclick=()=>post('/api/settings',{sp:$('sp').value,df:$('df').value,cf:$('cf').value,moff:$('moff').value,son:$('son').checked?1:0,ss:$('ss').value,se:$('se').value});
+$('save').onclick=()=>post('/api/settings',{sp:$('sp').value,mx:$('mx').value,df:$('df').value,cf:$('cf').value,moff:$('moff').value,son:$('son').checked?1:0,ss:$('ss').value,se:$('se').value});
 const sure=(q,fn)=>()=>{if(confirm(q))fn()};
 function calShow(on){$('calbox').hidden=!on;$('calbox').style.display=on?'grid':'none';$('calbtnrow').style.display=on?'none':''}
 calShow(false);

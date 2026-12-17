@@ -93,7 +93,7 @@ a { color: var(--accent); }
 <header>
   <h1>Pool Heater Probe Override</h1>
   <p>The heater's own probe now sits on the pool wall and is read by an ESP32-S3-Zero. The ESP32 decides when to heat and hands the heater controller one of two fake probe readings to turn it on or off. This page records the circuit, layout, wiring, calibration, installation and firmware as built.</p>
-  <div class="meta"><span class="chip">Rev E: as built</span><span class="chip">Installed Nov 12</span><span class="chip">Firmware v1.8</span><span class="chip">Perfboard 18 × 24 holes</span></div>
+  <div class="meta"><span class="chip">Rev E: as built</span><span class="chip">Installed Nov 12</span><span class="chip">Firmware v1.9</span><span class="chip">Perfboard 18 × 24 holes</span></div>
 </header>
 
 <section>
@@ -1309,7 +1309,7 @@ a { color: var(--accent); }
 </section>
 
 <section>
-  <h2><span class="no">10</span>Firmware v1.8</h2>
+  <h2><span class="no">10</span>Firmware v1.9</h2>
   <div class="callout">
     <h3>Updating the firmware: three steps</h3>
     <ol>
@@ -1322,6 +1322,7 @@ a { color: var(--accent); }
   <div class="panel tablewrap"><table>
     <thead><tr><th>Setting</th><th>Meaning</th></tr></thead>
     <tbody>
+      <tr><td>Max temperature °F</td><td>Hard ceiling, 88 °F to start. Any single reading at or above it turns the heater off in every mode (Auto, Force on, Force on to temp, schedule) and ends a Force mode, back to Auto. Heating is allowed again once the water is 1 °F below it. The setpoint must be at least 1 °F below it.</td></tr>
       <tr><td>Setpoint °F</td><td>The heater stops after every reading has been at or above this for the confirm time.</td></tr>
       <tr><td>Neg Differential °F</td><td>The heater restarts after every reading has been at or below setpoint minus this for the confirm time.</td></tr>
       <tr><td>Confirm time (min)</td><td>How long readings must hold before switching. Any reading on the wrong side restarts the timer.</td></tr>
@@ -1335,7 +1336,7 @@ a { color: var(--accent); }
     <li><b>Chip speed:</b> 80 MHz (since v1.6), the slowest speed that keeps Wi-Fi, for less power and heat.</li>
     <li><b>Force on</b> goes back to Auto after 2 hours and after any restart. <b>Force off</b> is remembered.</li>
     <li><b>Force on to temp</b> starts the heater right away (ignoring the schedule and the restart level), stops it by the normal rule once every reading has been at or above the setpoint for the confirm time, then switches back to Auto. It isn't offered when the water is already at the setpoint, and gives up after 24 hours or a restart.</li>
-    <li><b>Safety:</b> a probe fault or water above 104 °F holds the heater off. A watchdog restarts the chip within 10 s if the program freezes, and it starts with the heater off.</li>
+    <li><b>Safety:</b> the Max temperature setting holds the heater off in every mode; a probe fault, or water above 104 °F (a fixed limit in the code), also holds it off. A watchdog restarts the chip within 10 s if the program freezes, and it starts with the heater off.</li>
     <li><b>Calibration and Wi-Fi changes</b> are behind buttons with "Are you sure?" steps. New Wi-Fi lines in the code always take effect after an upload, and the board falls back to them if saved details stop working.</li>
     <li><b>Board settings</b> (picked once per sketch folder; the IDE remembers them): ESP32S3 Dev Module (the S3 matters), USB CDC On Boot enabled, Partition <b>Default 4MB with spiffs</b> (holds the history), Erase All Flash <b>disabled</b> (enabling it wipes settings and history). Wi-Fi and update passwords live in <code>secrets.h</code> next to <code>PoolHeater.ino</code>. Keep only one .ino file in the sketch folder; older versions live in the GitHub history.</li>
     <li><b>Spare chip:</b> keep the second ESP32-S3-Zero loaded with the same version. To swap: plug it in, enter the settings and redo Match reading.</li>
@@ -1354,6 +1355,7 @@ a { color: var(--accent); }
   <div class="panel tablewrap"><table>
     <thead><tr><th>Version</th><th>Changes</th></tr></thead>
     <tbody>
+      <tr><td>v1.9</td><td>Max temperature setting: a hard ceiling no mode can heat past.</td></tr>
       <tr><td>v1.8</td><td>"Force on to temp" button: heat now until the setpoint is reached, then back to Auto.</td></tr>
       <tr><td>v1.7.1</td><td>Passwords moved to secrets.h, kept out of GitHub.</td></tr>
       <tr><td>v1.7</td><td>About 14 months of 5-minute history in flash; zoomable, scrollable history graph.</td></tr>
